@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using DLAMultiplayer.Features.Networking;
+using DLAMultiplayer.PluginBootstrap;
 using HarmonyLib;
 using UnityEngine;
 
@@ -13,7 +14,21 @@ namespace DLAMultiplayer.Features.EnemySync
         private static readonly FieldInfo EnemyHealthEnemyField = AccessTools.Field(typeof(EnemyHealth), "_enemy");
         private static readonly FieldInfo EnemyHealthAbilitiesField = AccessTools.Field(typeof(EnemyHealth), "_abilities");
         private static readonly FieldInfo EnemyHealthTargetField = AccessTools.Field(typeof(EnemyHealth), "_targetComponent");
+        private static readonly FieldInfo EnemyHealthCompanionBuffsField = AccessTools.Field(typeof(EnemyHealth), "_companionBuffs");
         private static readonly FieldInfo TargetEnemyField = AccessTools.Field(typeof(Target), "_enemy");
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(EnemyManager), nameof(EnemyManager.SpawnEnemy))]
+        private static bool EnemyManager_SpawnEnemy_Prefix(Enemy enemyPrefab, ref Enemy __result)
+        {
+            if (IsClientInMultiplayer() && !(EnemyNetworkCoordinator.Instance?.ClientReplicatingSpawn ?? false))
+            {
+                __result = null;
+                DLAMultiplayerPlugin.Log?.LogWarning($"Blocked stray client-side EnemyManager.SpawnEnemy('{enemyPrefab?.name}')");
+                return false;
+            }
+            return true;
+        }
 
         [HarmonyPostfix]
         [HarmonyPatch(typeof(EnemyManager), nameof(EnemyManager.SpawnEnemy))]
@@ -39,40 +54,70 @@ namespace DLAMultiplayer.Features.EnemySync
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(EnemyWaveManager), "Update")]
-        private static bool EnemyWaveManager_Update_Prefix() =>
-            !NetworkSessionManager.IsMultiplayerActive || NetworkSessionManager.Instance.IsHost;
+        private static bool EnemyWaveManager_Update_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(EnemyWaveManager), nameof(EnemyWaveManager.SpawnEnemy), new Type[0])]
+        private static bool EnemyWaveManager_SpawnEnemy_NoArg_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(EnemyWaveManager), nameof(EnemyWaveManager.SpawnEnemy), new[] { typeof(Enemy), typeof(Transform) })]
+        private static bool EnemyWaveManager_SpawnEnemy_Args_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(SpawnEventsManager), "Update")]
+        private static bool SpawnEventsManager_Update_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(PullZone), "SpawnEnemies")]
+        private static bool PullZone_SpawnEnemies_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(PullZone), "Update")]
+        private static bool PullZone_Update_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(TutorialContinuousSpawner), "SpawnOne")]
+        private static bool TutorialContinuousSpawner_SpawnOne_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(TutorialEnemyGroup), "SpawnMember")]
+        private static bool TutorialEnemyGroup_SpawnMember_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(EnemyPack), "Update")]
+        private static bool EnemyPack_Update_Prefix() => !IsClientInMultiplayer();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(PatrolPack), "Update")]
+        private static bool PatrolPack_Update_Prefix() => !IsClientInMultiplayer();
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(EndlessCycleManager), "Update")]
-        private static bool EndlessCycleManager_Update_Prefix() =>
-            !NetworkSessionManager.IsMultiplayerActive || NetworkSessionManager.Instance.IsHost;
+        private static bool EndlessCycleManager_Update_Prefix() => !IsClientInMultiplayer();
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(PickupManager), "OnEnemyDied")]
-        private static bool PickupManager_OnEnemyDied_Prefix() =>
-            !NetworkSessionManager.IsMultiplayerActive || NetworkSessionManager.Instance.IsHost;
+        private static bool PickupManager_OnEnemyDied_Prefix() => !IsClientInMultiplayer();
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(FollowTarget), "FixedUpdate")]
-        private static bool FollowTarget_FixedUpdate_Prefix() =>
-            !NetworkSessionManager.IsMultiplayerActive || NetworkSessionManager.Instance.IsHost;
+        private static bool FollowTarget_FixedUpdate_Prefix() => !IsClientInMultiplayer();
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(FollowTargetNavMesh), "FixedUpdate")]
-        private static bool FollowTargetNavMesh_FixedUpdate_Prefix() =>
-            !NetworkSessionManager.IsMultiplayerActive || NetworkSessionManager.Instance.IsHost;
+        private static bool FollowTargetNavMesh_FixedUpdate_Prefix() => !IsClientInMultiplayer();
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(EnemyAutoAttack), "FixedUpdate")]
-        private static bool EnemyAutoAttack_FixedUpdate_Prefix() =>
-            !NetworkSessionManager.IsMultiplayerActive || NetworkSessionManager.Instance.IsHost;
+        private static bool EnemyAutoAttack_FixedUpdate_Prefix() => !IsClientInMultiplayer();
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(EnemyHealth), "DecreaseHealth")]
         private static bool EnemyHealth_DecreaseHealth_Prefix(EnemyHealth __instance, AbilitySettings playerAttackSettings)
         {
             if (!NetworkSessionManager.IsMultiplayerActive || NetworkSessionManager.Instance.IsHost) return true;
-            if (playerAttackSettings == null || playerAttackSettings.AbilityType == AbilityType.Companion) return false;
+            if (playerAttackSettings == null) return false;
 
             var enemy = EnemyHealthEnemyField?.GetValue(__instance) as Enemy;
             var abilities = EnemyHealthAbilitiesField?.GetValue(__instance) as AbilityManager;
@@ -83,8 +128,21 @@ namespace DLAMultiplayer.Features.EnemySync
 
             if (EnemyNetworkCoordinator.Instance != null && EnemyNetworkCoordinator.Instance.TryGetNetId(enemy, out uint netId))
             {
-                int dmg = (int)enemy.DamageTakenCalculator.CalculateDamageTaken(playerAttackSettings.BaseDamage);
-                SendClientAction(CombatActionKind.Damage, netId, dmg, playerAttackSettings.ThreatAmount, playerAttackSettings.AbilityName);
+                if (playerAttackSettings.AbilityType == AbilityType.Companion)
+                {
+                    float baseDmg = playerAttackSettings.BaseDamage;
+                    if (EnemyHealthCompanionBuffsField?.GetValue(__instance) is CompanionBuffs buffs && buffs != null)
+                    {
+                        baseDmg *= buffs.DamageMultiplier;
+                    }
+                    int dmg = (int)enemy.DamageTakenCalculator.CalculateDamageTaken(baseDmg);
+                    SendClientAction(CombatActionKind.CompanionDamage, netId, dmg, 0f, playerAttackSettings.AbilityName);
+                }
+                else
+                {
+                    int dmg = (int)enemy.DamageTakenCalculator.CalculateDamageTaken(playerAttackSettings.BaseDamage);
+                    SendClientAction(CombatActionKind.Damage, netId, dmg, playerAttackSettings.ThreatAmount, playerAttackSettings.AbilityName);
+                }
             }
             return false;
         }

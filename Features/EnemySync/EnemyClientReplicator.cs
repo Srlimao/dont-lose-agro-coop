@@ -5,7 +5,6 @@ using DLAMultiplayer.Features.Networking;
 using DLAMultiplayer.PluginBootstrap;
 using HarmonyLib;
 using UnityEngine;
-using UnityEngine.AI;
 
 namespace DLAMultiplayer.Features.EnemySync
 {
@@ -15,8 +14,6 @@ namespace DLAMultiplayer.Features.EnemySync
 
         private static readonly FieldInfo EnemyHealthCurrentField = AccessTools.Field(typeof(EnemyHealth), "_currentHealth");
         private static readonly FieldInfo EnemyHealthEventField = AccessTools.Field(typeof(EnemyHealth), "OnHealthChanged");
-        private static readonly FieldInfo CompHealthCurrentField = AccessTools.Field(typeof(CompanionHealth), "_currentHealth");
-        private static readonly FieldInfo CompHealthEventField = AccessTools.Field(typeof(CompanionHealth), "OnCompanionHealthChanged");
 
         public bool ReplicatingSpawn { get; private set; }
 
@@ -94,26 +91,6 @@ namespace DLAMultiplayer.Features.EnemySync
                 if (enemy.EnemyTargetSwitcher != null && enemy.EnemyTargetSwitcher.CurrentTarget != desiredTarget)
                 {
                     enemy.EnemyTargetSwitcher.SwitchTarget(desiredTarget, ignoreActiveTaunt: true);
-                }
-            }
-        }
-
-        public void ApplyRemoteCompanions(List<CompanionStateItem> items)
-        {
-            var party = GameManager.TryGetObject<Party>();
-            if (party == null) return;
-            foreach (var item in items)
-            {
-                var comp = party.GetCompanion(item.Type);
-                if (comp == null) continue;
-                var nav = comp.GetComponent<NavMeshAgent>();
-                if (nav != null && nav.enabled) nav.enabled = false;
-                comp.SetPostion(item.Position);
-                comp.SetRotation(Quaternion.Euler(0f, item.Yaw, 0f));
-                if (comp.Health is CompanionHealth ch && ch.CurrentHealth != item.CurrentHp)
-                {
-                    CompHealthCurrentField?.SetValue(ch, item.CurrentHp);
-                    if (CompHealthEventField?.GetValue(ch) is Action<int> cb) cb.Invoke(item.CurrentHp);
                 }
             }
         }

@@ -32,11 +32,13 @@ namespace DLAMultiplayer.Features.Networking
         public IReadOnlyList<RosterPeerInfo> Roster => _roster;
         public string StatusSummary => _transport != null ? _transport.StatusSummary : _lastStatusMessage;
         public string InviteCode => _transport?.InviteCode ?? string.Empty;
+        public ulong CurrentSteamLobbyId => _transport == _steamTransport ? _steamTransport.CurrentLobbyIdRaw : 0UL;
         public bool SupportsSteamInvite => _transport != null && _transport.SupportsSteamInviteOverlay;
 
         public event Action OnRosterChanged;
         public event Action<byte> OnPeerDisconnected;
         public event Action<SceneTransitionPacket> OnSceneTransitionReceived;
+        public event Action<byte, int> OnSceneLoadedAckReceived;
         public event Action<TankTransformAnimPacket> OnTankTickReceived;
         public event Action<TankCombatActionPacket> OnTankCombatActionReceived;
         public event Action<EnemySpawnPacket> OnEnemySpawnReceived;
@@ -61,9 +63,10 @@ namespace DLAMultiplayer.Features.Networking
 
         public bool HostUdp(int port = 7777) => StartWithTransport(_udpTransport, isHost: true, port.ToString());
         public bool JoinUdp(string address) => StartWithTransport(_udpTransport, isHost: false, address);
-        public bool HostSteamLobby() => StartWithTransport(_steamTransport, isHost: true, "4");
+        public bool HostSteamLobby(bool isPublic = true) { _steamTransport.NextLobbyIsPublic = isPublic; return StartWithTransport(_steamTransport, isHost: true, "4"); }
         public bool JoinSteamLobby(string lobbyId) => StartWithTransport(_steamTransport, isHost: false, lobbyId);
         public void OpenSteamInvite() => _transport?.OpenInviteOverlay();
+        public bool InviteSteamFriend(ulong steamId64) => _transport == _steamTransport && _steamTransport.InviteFriend(steamId64);
 
         public void SetLocalDisplayName(string newName)
         {
@@ -81,15 +84,12 @@ namespace DLAMultiplayer.Features.Networking
             if (IsHost)
             {
                 UpdateRosterEntry(0, clean, shield);
+                if (_transport == _steamTransport) _steamTransport.UpdateHostLobbyName(clean);
                 BroadcastRoster();
             }
             else
             {
-                byte[] pkt = PacketBinarySerializer.Build(PacketType.ClientLobbyUpdate, bw =>
-                {
-                    bw.Write(clean);
-                    bw.Write((byte)shield);
-                });
+                byte[] pkt = PacketBinarySerializer.Build(PacketType.ClientLobbyUpdate, bw => { bw.Write(clean); bw.Write((byte)shield); });
                 SendToHost(pkt, reliable: true);
             }
         }
@@ -115,6 +115,14 @@ namespace DLAMultiplayer.Features.Networking
             {
                 if (p.PlayerId == playerId && !string.IsNullOrEmpty(p.PeerKey)) { _transport.Send(p.PeerKey, data, reliable); return; }
             }
+        }
+
+        private void RelayToOtherPeers(string senderPeerKey, byte[] payload, bool reliable)
+        {
+            if (!IsRunning || !IsHost || payload == null) return;
+            foreach (var p in _roster)
+                if (!string.IsNullOrEmpty(p.PeerKey) && p.PeerKey != "HOST" && p.PeerKey != senderPeerKey)
+                    _transport.Send(p.PeerKey, payload, reliable);
         }
 
         public void Broadcast(byte[] data, bool reliable) { if (IsRunning) _transport.Broadcast(data, reliable); }
@@ -150,12 +158,9 @@ namespace DLAMultiplayer.Features.Networking
                 LocalPlayerId = 0;
                 _roster.Add(new RosterPeerInfo
                 {
-                    PlayerId = 0,
-                    PeerKey = "HOST",
-                    DisplayName = LocalDisplayName,
+                    PlayerId = 0, PeerKey = "HOST", DisplayName = LocalDisplayName,
                     ChosenShield = GameManager.TryGetObject<GameSettingsProvider>()?.GetChosenShield() ?? ShieldType.Crusader,
-                    CurrentHp = 100,
-                    MaxHp = 100
+                    CurrentHp = 100, MaxHp = 100
                 });
                 OnRosterChanged?.Invoke();
             }
@@ -192,11 +197,7 @@ namespace DLAMultiplayer.Features.Networking
         private void SendClientHello(string peerKey)
         {
             var shield = GameManager.TryGetObject<GameSettingsProvider>()?.GetChosenShield() ?? ShieldType.Crusader;
-            byte[] pkt = PacketBinarySerializer.Build(PacketType.HandshakeHello, bw =>
-            {
-                bw.Write(LocalDisplayName);
-                bw.Write((byte)shield);
-            });
+            byte[] pkt = PacketBinarySerializer.Build(PacketType.HandshakeHello, bw => { bw.Write(LocalDisplayName); bw.Write((byte)shield); });
             _transport.Send(peerKey, pkt, reliable: true);
         }
 
@@ -216,13 +217,20 @@ namespace DLAMultiplayer.Features.Networking
                         break;
                     case PacketType.ClientLobbyUpdate: HandleClientLobbyUpdate(pkt.PeerKey, br); break;
                     case PacketType.SceneTransitionCommand: OnSceneTransitionReceived?.Invoke(PacketBinarySerializer.ReadSceneTransition(br)); break;
-                    case PacketType.TankTransformAnimTick: OnTankTickReceived?.Invoke(PacketBinarySerializer.ReadTankTick(br)); break;
+                    case PacketType.SceneLoadedAck: OnSceneLoadedAckReceived?.Invoke(br.ReadByte(), br.ReadInt32()); break;
+                    case PacketType.TankTransformAnimTick:
+                        OnTankTickReceived?.Invoke(PacketBinarySerializer.ReadTankTick(br));
+                        if (IsHost) RelayToOtherPeers(pkt.PeerKey, pkt.Payload, reliable: false);
+                        break;
                     case PacketType.TankCombatAction: OnTankCombatActionReceived?.Invoke(PacketBinarySerializer.ReadCombatAction(br)); break;
                     case PacketType.EnemySpawnSnapshot: OnEnemySpawnReceived?.Invoke(PacketBinarySerializer.ReadEnemySpawn(br)); break;
                     case PacketType.EnemyBatchStateTick: OnEnemyBatchReceived?.Invoke(PacketBinarySerializer.ReadEnemyBatch(br)); break;
                     case PacketType.EnemyDeathNotice: OnEnemyDeathReceived?.Invoke(br.ReadUInt32()); break;
                     case PacketType.EnemyAttackTank: OnEnemyAttackTankReceived?.Invoke(PacketBinarySerializerExtra.ReadEnemyAttack(br)); break;
-                    case PacketType.CompanionStateTick: OnCompanionBatchReceived?.Invoke(PacketBinarySerializerExtra.ReadCompanionBatch(br)); break;
+                    case PacketType.CompanionStateTick:
+                        OnCompanionBatchReceived?.Invoke(PacketBinarySerializerExtra.ReadCompanionBatch(br));
+                        if (IsHost) RelayToOtherPeers(pkt.PeerKey, pkt.Payload, reliable: false);
+                        break;
                     case PacketType.GroupLevelUpStart: OnGroupLevelUpStartReceived?.Invoke(br.ReadUInt32(), br.ReadInt32()); break;
                     case PacketType.PlayerUpgradeReady: OnPlayerUpgradeReadyReceived?.Invoke(br.ReadUInt32(), br.ReadByte(), br.ReadString()); break;
                     case PacketType.GroupLevelUpRelease: OnGroupLevelUpReleaseReceived?.Invoke(br.ReadUInt32()); break;
@@ -243,12 +251,9 @@ namespace DLAMultiplayer.Features.Networking
                 _peerKeyToPlayerId[peerKey] = assignedId;
                 _roster.Add(new RosterPeerInfo
                 {
-                    PlayerId = assignedId,
-                    PeerKey = peerKey,
+                    PlayerId = assignedId, PeerKey = peerKey,
                     DisplayName = string.IsNullOrWhiteSpace(name) ? $"Tank {assignedId + 1}" : name,
-                    ChosenShield = shield,
-                    CurrentHp = 100,
-                    MaxHp = 100
+                    ChosenShield = shield, CurrentHp = 100, MaxHp = 100
                 });
             }
             byte[] welcome = PacketBinarySerializer.Build(PacketType.HandshakeWelcome, w => w.Write(assignedId));

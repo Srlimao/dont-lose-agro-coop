@@ -37,6 +37,10 @@ namespace DLAMultiplayer.Features.ThreatSync
                     float dmgThreat = (pkt.Damage * (settings?.DamageThreatCoefficient ?? 1f) + pkt.ThreatAmount) * playerMult;
                     state.AddThreat(pkt.PlayerId, Time.time, dmgThreat);
                     break;
+                case CombatActionKind.CompanionDamage:
+                    enemy.FollowTarget?.StartChase();
+                    if (pkt.Damage > 0) enemy.HealthComponent?.InflictDamageNoConditions(pkt.Damage);
+                    break;
                 case CombatActionKind.Taunt:
                     enemy.FollowTarget?.StartChase();
                     state.ActiveTankPlayerId = pkt.PlayerId;

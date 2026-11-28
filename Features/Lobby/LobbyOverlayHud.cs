@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using DLAMultiplayer.Features.Networking;
 using DLAMultiplayer.Features.RemoteTanks;
 using DLAMultiplayer.PluginBootstrap;
@@ -9,24 +10,29 @@ namespace DLAMultiplayer.Features.Lobby
 {
     public sealed class LobbyOverlayHud : MonoBehaviour
     {
+        private enum CoopTab { Party, Lobbies, Friends, DirectUdp }
+
+        private readonly SteamDirectoryService _directory = new SteamDirectoryService();
+        private readonly Dictionary<ulong, float> _invitedUntil = new Dictionary<ulong, float>();
+
+        private CoopTab _activeTab = CoopTab.Party;
         private string _nameInput;
         private string _udpPortInput = "7777";
         private string _udpJoinInput = "127.0.0.1:7777";
         private string _steamLobbyInput = "";
+        private string _lobbySearchFilter = "";
+        private bool _hostPublicLobby = true;
+        private bool _onlyFriendsInDla;
+        private Vector2 _lobbyScroll;
+        private Vector2 _friendsScroll;
         private bool _panelExpanded = true;
         private bool _forcedCursorUnlock;
         private bool _loggedFirstDraw;
 
-        private Texture2D _bgTex;
-        private GUIStyle _boxStyle;
-        private GUIStyle _headerStyle;
-        private GUIStyle _labelStyle;
-        private GUIStyle _miniStyle;
-
         private void Awake()
         {
             SceneManager.sceneLoaded += OnSceneLoaded;
-            UpdateExpandedDefaultForScene(SceneManager.GetActiveScene().buildIndex);
+            _panelExpanded = SceneManager.GetActiveScene().buildIndex == (int)SceneIndices.MainMenu;
         }
 
         private void OnDestroy() => SceneManager.sceneLoaded -= OnSceneLoaded;
@@ -34,11 +40,8 @@ namespace DLAMultiplayer.Features.Lobby
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             _forcedCursorUnlock = false;
-            UpdateExpandedDefaultForScene(scene.buildIndex);
+            _panelExpanded = scene.buildIndex == (int)SceneIndices.MainMenu;
         }
-
-        private void UpdateExpandedDefaultForScene(int buildIndex) =>
-            _panelExpanded = buildIndex == (int)SceneIndices.MainMenu;
 
         private void Update()
         {
@@ -80,7 +83,7 @@ namespace DLAMultiplayer.Features.Lobby
         {
             var net = NetworkSessionManager.Instance;
             if (net == null) return;
-            EnsureStyles();
+            CoopMenuTheme.EnsureInitialized();
             if (_nameInput == null) _nameInput = net.LocalDisplayName;
 
             if (!_loggedFirstDraw)
@@ -95,153 +98,193 @@ namespace DLAMultiplayer.Features.Lobby
                 return;
             }
 
-            float width = 345f;
-            float height = net.IsRunning ? 330f : 365f;
-            GUILayout.BeginArea(new Rect(14f, 14f, width, height), _boxStyle);
-
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("DLA MULTIPLAYER (F8 / F9)", _headerStyle);
-            if (GUILayout.Button("—", GUILayout.Width(28f))) _panelExpanded = false;
-            GUILayout.EndHorizontal();
-
-            GUILayout.Label($"Status: {net.StatusSummary}", _labelStyle);
+            GUILayout.BeginArea(new Rect(18f, 18f, 455f, 475f), CoopMenuTheme.WindowPanel);
+            DrawHeaderBar(net);
             DrawNameRow(net);
-            GUILayout.Space(4f);
+            CoopMenuTheme.DrawGoldDivider();
+            DrawTabBar();
+            GUILayout.Space(6f);
 
-            if (!net.IsRunning) DrawDisconnectedControls(net);
-            else DrawConnectedRoster(net);
+            switch (_activeTab)
+            {
+                case CoopTab.Party: DrawPartyTab(net); break;
+                case CoopTab.Lobbies:
+                    LobbyBrowserAndFriendsTabs.DrawBrowserTab(net, _directory, ref _lobbySearchFilter, ref _lobbyScroll, () => ApplyNameIfChanged(net));
+                    break;
+                case CoopTab.Friends:
+                    LobbyBrowserAndFriendsTabs.DrawFriendsTab(net, _directory, ref _onlyFriendsInDla, ref _friendsScroll, _invitedUntil, () => ApplyNameIfChanged(net));
+                    break;
+                case CoopTab.DirectUdp:
+                    LobbyBrowserAndFriendsTabs.DrawUdpTab(net, ref _udpPortInput, ref _udpJoinInput, () => ApplyNameIfChanged(net));
+                    break;
+            }
 
             GUILayout.EndArea();
         }
 
-        private void DrawNameRow(NetworkSessionManager net)
+        private void DrawHeaderBar(NetworkSessionManager net)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Name:", _labelStyle, GUILayout.Width(44f));
-            _nameInput = GUILayout.TextField(_nameInput ?? string.Empty, 24, GUILayout.Width(205f));
-            if (GUILayout.Button("Apply", GUILayout.Width(58f))) net.SetLocalDisplayName(_nameInput);
+            GUILayout.Label("DON'T LOSE AGGRO — CO-OP", CoopMenuTheme.Title);
+            GUILayout.FlexibleSpace();
+            GUILayout.Label(SteamManager.Initialized ? "Steam Online" : "Offline Mode", SteamManager.Initialized ? CoopMenuTheme.BadgeOnline : CoopMenuTheme.Muted);
+            GUILayout.Space(6f);
+            if (GUILayout.Button("—", CoopMenuTheme.ButtonSecondary, GUILayout.Width(28f), GUILayout.Height(22f))) _panelExpanded = false;
+            GUILayout.EndHorizontal();
+            GUILayout.Label($"Status: {net.StatusSummary}  [F8 / F9]", CoopMenuTheme.Muted);
+        }
+
+        private void DrawNameRow(NetworkSessionManager net)
+        {
+            GUILayout.Space(3f);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Tank Name:", CoopMenuTheme.Body, GUILayout.Width(76f));
+            _nameInput = GUILayout.TextField(_nameInput ?? string.Empty, 24, CoopMenuTheme.TextField, GUILayout.Width(262f));
+            if (GUILayout.Button("Apply", CoopMenuTheme.ButtonSecondary, GUILayout.Width(74f), GUILayout.Height(24f))) net.SetLocalDisplayName(_nameInput);
             GUILayout.EndHorizontal();
         }
 
-        private void ApplyNameIfChanged(NetworkSessionManager net)
+        private void DrawTabBar()
         {
-            if (_nameInput != null && _nameInput != net.LocalDisplayName) net.SetLocalDisplayName(_nameInput);
+            GUILayout.BeginHorizontal();
+            DrawTabButton(CoopTab.Party, "Party");
+            DrawTabButton(CoopTab.Lobbies, "Lobbies");
+            DrawTabButton(CoopTab.Friends, "Friends");
+            DrawTabButton(CoopTab.DirectUdp, "Direct UDP");
+            GUILayout.EndHorizontal();
+        }
+
+        private void DrawTabButton(CoopTab tab, string label)
+        {
+            GUIStyle style = _activeTab == tab ? CoopMenuTheme.TabActive : CoopMenuTheme.TabInactive;
+            if (GUILayout.Button(label, style, GUILayout.Height(26f)) && _activeTab != tab)
+            {
+                _activeTab = tab;
+                if (tab == CoopTab.Lobbies && _directory.Lobbies.Count == 0 && !_directory.IsSearchingLobbies)
+                    _directory.RefreshLobbies(_lobbySearchFilter);
+                else if (tab == CoopTab.Friends)
+                    _directory.RefreshFriends();
+            }
+        }
+
+        private void DrawPartyTab(NetworkSessionManager net)
+        {
+            if (!net.IsRunning) DrawDisconnectedParty(net);
+            else DrawConnectedParty(net);
+        }
+
+        private void DrawDisconnectedParty(NetworkSessionManager net)
+        {
+            GUILayout.BeginVertical(CoopMenuTheme.Card);
+            GUILayout.Label("Host Steam Co-op Session", CoopMenuTheme.SectionHeader);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Lobby Visibility:", CoopMenuTheme.Body, GUILayout.Width(112f));
+            if (GUILayout.Button(_hostPublicLobby ? "Public (Listed)" : "Friends Only", CoopMenuTheme.ButtonSecondary, GUILayout.Width(145f), GUILayout.Height(24f)))
+                _hostPublicLobby = !_hostPublicLobby;
+            GUILayout.EndHorizontal();
+            GUILayout.Space(6f);
+            GUI.enabled = SteamManager.Initialized;
+            if (GUILayout.Button("Host Steam Co-op Lobby", CoopMenuTheme.ButtonPrimary, GUILayout.Height(30f)))
+            {
+                ApplyNameIfChanged(net);
+                net.HostSteamLobby(_hostPublicLobby);
+            }
+            GUI.enabled = true;
+            if (!SteamManager.Initialized) GUILayout.Label("Launch via Steam to host or join Steam lobbies.", CoopMenuTheme.Muted);
+            GUILayout.EndVertical();
+
+            GUILayout.Space(8f);
+            GUILayout.BeginVertical(CoopMenuTheme.Card);
+            GUILayout.Label("Join by Steam Lobby Code", CoopMenuTheme.SectionHeader);
+            GUILayout.BeginHorizontal();
+            _steamLobbyInput = GUILayout.TextField(_steamLobbyInput, CoopMenuTheme.TextField, GUILayout.Width(295f));
+            GUI.enabled = SteamManager.Initialized;
+            if (GUILayout.Button("Join", CoopMenuTheme.ButtonPrimary, GUILayout.Height(25f)))
+            {
+                ApplyNameIfChanged(net);
+                net.JoinSteamLobby(_steamLobbyInput);
+            }
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+            GUILayout.EndVertical();
+        }
+
+        private void DrawConnectedParty(NetworkSessionManager net)
+        {
+            if (!string.IsNullOrEmpty(net.InviteCode))
+            {
+                GUILayout.BeginVertical(CoopMenuTheme.Card);
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"Lobby: {net.InviteCode}", CoopMenuTheme.Muted);
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Copy", CoopMenuTheme.ButtonSecondary, GUILayout.Width(58f), GUILayout.Height(22f)))
+                    GUIUtility.systemCopyBuffer = net.InviteCode;
+                if (net.SupportsSteamInvite && GUILayout.Button("Steam Invite", CoopMenuTheme.ButtonPrimary, GUILayout.Width(104f), GUILayout.Height(22f)))
+                    net.OpenSteamInvite();
+                GUILayout.EndHorizontal();
+                GUILayout.EndVertical();
+                GUILayout.Space(4f);
+            }
+
+            GUILayout.Label($"Party Tanks ({net.Roster.Count}/4)", CoopMenuTheme.SectionHeader);
+            var remoteMgr = RemoteTankManager.Instance;
+            foreach (var p in net.Roster)
+            {
+                int hp = p.CurrentHp, maxHp = p.MaxHp;
+                bool isDead = hp <= 0;
+                if (p.PlayerId != net.LocalPlayerId && remoteMgr != null && remoteMgr.TryGetAvatar(p.PlayerId, out var av))
+                {
+                    hp = av.CurrentHp; maxHp = av.MaxHp; isDead = av.IsDead;
+                }
+
+                GUILayout.BeginVertical(CoopMenuTheme.Card);
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"[{NetworkSessionManager.FormatRoleTag(p.PlayerId)}]", p.PlayerId == 0 ? CoopMenuTheme.BadgeHost : CoopMenuTheme.BadgeClient, GUILayout.Width(60f));
+                string me = p.PlayerId == net.LocalPlayerId ? " (You)" : "";
+                GUILayout.Label($"{p.DisplayName}{me}  —  {p.ChosenShield}", CoopMenuTheme.Body);
+                GUILayout.FlexibleSpace();
+                GUILayout.Label($"{hp}/{maxHp}", CoopMenuTheme.Muted);
+                GUILayout.EndHorizontal();
+                Rect barRect = GUILayoutUtility.GetRect(1f, 5f, GUILayout.ExpandWidth(true));
+                CoopMenuTheme.DrawMiniHpBar(barRect, hp, maxHp, isDead);
+                GUILayout.EndVertical();
+                GUILayout.Space(3f);
+            }
+
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Disconnect", CoopMenuTheme.ButtonDanger, GUILayout.Height(28f))) net.Disconnect();
         }
 
         private void DrawCollapsedStrip(NetworkSessionManager net)
         {
             if (!net.IsRunning)
             {
-                GUI.Box(new Rect(14f, 14f, 185f, 28f), "DLA Co-op [F8 / F9]", _boxStyle);
+                GUI.Box(new Rect(18f, 18f, 195f, 30f), "Co-op Menu  [F8 / F9]", CoopMenuTheme.CollapsedPanel);
                 return;
             }
 
-            float h = 24f + net.Roster.Count * 18f;
-            GUILayout.BeginArea(new Rect(14f, 14f, 275f, h), _boxStyle);
-            GUILayout.Label($"Co-op ({NetworkSessionManager.FormatRoleTag(net.LocalPlayerId)}) [F8 / F9]", _miniStyle);
+            float h = 34f + net.Roster.Count * 24f;
+            GUILayout.BeginArea(new Rect(18f, 18f, 290f, h), CoopMenuTheme.CollapsedPanel);
+            GUILayout.Label($"Co-op ({NetworkSessionManager.FormatRoleTag(net.LocalPlayerId)})  [F8 / F9]", CoopMenuTheme.SectionHeader);
             var remoteMgr = RemoteTankManager.Instance;
             foreach (var p in net.Roster)
             {
-                int hp = p.CurrentHp;
-                int maxHp = p.MaxHp;
+                int hp = p.CurrentHp, maxHp = p.MaxHp;
+                bool isDead = hp <= 0;
                 if (p.PlayerId != net.LocalPlayerId && remoteMgr != null && remoteMgr.TryGetAvatar(p.PlayerId, out var av))
                 {
-                    hp = av.CurrentHp;
-                    maxHp = av.MaxHp;
+                    hp = av.CurrentHp; maxHp = av.MaxHp; isDead = av.IsDead;
                 }
-                GUILayout.Label($"[{NetworkSessionManager.FormatRoleTag(p.PlayerId)}] {p.DisplayName} [{p.ChosenShield}] {hp}/{maxHp}", _miniStyle);
+                GUILayout.Label($"[{NetworkSessionManager.FormatRoleTag(p.PlayerId)}] {p.DisplayName} [{p.ChosenShield}] {hp}/{maxHp}", CoopMenuTheme.Muted);
+                Rect r = GUILayoutUtility.GetRect(1f, 3f, GUILayout.ExpandWidth(true));
+                CoopMenuTheme.DrawMiniHpBar(r, hp, maxHp, isDead);
             }
             GUILayout.EndArea();
         }
 
-        private void DrawDisconnectedControls(NetworkSessionManager net)
+        private void ApplyNameIfChanged(NetworkSessionManager net)
         {
-            string steamState = SteamManager.Initialized ? "Ready" : "Launch via Steam";
-            GUILayout.Label($"Steam P2P Co-op ({steamState})", _headerStyle);
-            if (GUILayout.Button("Host Steam Friends Lobby", GUILayout.Height(26f)))
-            {
-                ApplyNameIfChanged(net);
-                net.HostSteamLobby();
-            }
-            GUILayout.BeginHorizontal();
-            _steamLobbyInput = GUILayout.TextField(_steamLobbyInput, GUILayout.Width(200f));
-            if (GUILayout.Button("Join Steam")) { ApplyNameIfChanged(net); net.JoinSteamLobby(_steamLobbyInput); }
-            GUILayout.EndHorizontal();
-
-            GUILayout.Space(8f);
-            GUILayout.Label("Direct UDP / Loopback (Local Testing)", _headerStyle);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Port:", _labelStyle, GUILayout.Width(38f));
-            _udpPortInput = GUILayout.TextField(_udpPortInput, GUILayout.Width(70f));
-            if (GUILayout.Button("Host UDP"))
-            {
-                ApplyNameIfChanged(net);
-                net.HostUdp(int.TryParse(_udpPortInput, out int p) ? p : 7777);
-            }
-            GUILayout.EndHorizontal();
-
-            GUILayout.BeginHorizontal();
-            _udpJoinInput = GUILayout.TextField(_udpJoinInput, GUILayout.Width(200f));
-            if (GUILayout.Button("Join UDP")) { ApplyNameIfChanged(net); net.JoinUdp(_udpJoinInput); }
-            GUILayout.EndHorizontal();
-
-            GUILayout.Space(6f);
-            GUILayout.Label("Tip: Launch 2nd instance & Join 127.0.0.1:7777", _miniStyle);
-        }
-
-        private void DrawConnectedRoster(NetworkSessionManager net)
-        {
-            if (!string.IsNullOrEmpty(net.InviteCode))
-            {
-                GUILayout.BeginHorizontal();
-                GUILayout.Label($"Code: {net.InviteCode}", _miniStyle);
-                if (GUILayout.Button("Copy", GUILayout.Width(52f))) GUIUtility.systemCopyBuffer = net.InviteCode;
-                GUILayout.EndHorizontal();
-            }
-
-            if (net.SupportsSteamInvite && GUILayout.Button("Invite Steam Friends")) net.OpenSteamInvite();
-
-            GUILayout.Space(6f);
-            GUILayout.Label($"Party Tanks ({net.Roster.Count}/4)", _headerStyle);
-            var remoteMgr = RemoteTankManager.Instance;
-            foreach (var p in net.Roster)
-            {
-                int hp = p.CurrentHp;
-                int maxHp = p.MaxHp;
-                if (p.PlayerId != net.LocalPlayerId && remoteMgr != null && remoteMgr.TryGetAvatar(p.PlayerId, out var av))
-                {
-                    hp = av.CurrentHp;
-                    maxHp = av.MaxHp;
-                }
-                string me = p.PlayerId == net.LocalPlayerId ? " (You)" : "";
-                GUILayout.Label($"[{NetworkSessionManager.FormatRoleTag(p.PlayerId)}] {p.DisplayName}{me} — {p.ChosenShield} ({hp}/{maxHp})", _labelStyle);
-            }
-
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Disconnect", GUILayout.Height(26f))) net.Disconnect();
-        }
-
-        private void EnsureStyles()
-        {
-            if (_boxStyle != null && _bgTex != null) return;
-
-            _bgTex = new Texture2D(1, 1);
-            _bgTex.hideFlags = HideFlags.HideAndDontSave;
-            _bgTex.SetPixel(0, 0, new Color(0.08f, 0.09f, 0.12f, 0.92f));
-            _bgTex.Apply();
-
-            _boxStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(10, 10, 8, 8) };
-            _boxStyle.normal.background = _bgTex;
-            _boxStyle.normal.textColor = Color.white;
-
-            _headerStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 13 };
-            _headerStyle.normal.textColor = new Color(0.95f, 0.78f, 0.30f);
-
-            _labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 12 };
-            _labelStyle.normal.textColor = Color.white;
-
-            _miniStyle = new GUIStyle(GUI.skin.label) { fontSize = 11 };
-            _miniStyle.normal.textColor = new Color(0.82f, 0.86f, 0.92f);
+            if (_nameInput != null && _nameInput != net.LocalDisplayName) net.SetLocalDisplayName(_nameInput);
         }
     }
 }

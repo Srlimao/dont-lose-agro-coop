@@ -42,7 +42,8 @@ namespace DLAMultiplayer.Features.Networking
         Knockdown = 5,
         Interrupt = 6,
         HealThreat = 7,
-        ProtectThreat = 8
+        ProtectThreat = 8,
+        CompanionDamage = 9
     }
 
     public struct RosterPeerInfo
@@ -127,9 +128,11 @@ namespace DLAMultiplayer.Features.Networking
 
     public struct CompanionStateItem
     {
+        public byte OwnerPlayerId;
         public CompanionType Type;
         public Vector3 Position;
         public float Yaw;
+        public float MoveSpeed;
         public int CurrentHp;
         public int MaxHp;
         public bool HasDied;

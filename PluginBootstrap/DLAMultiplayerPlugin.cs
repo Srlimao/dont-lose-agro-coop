@@ -1,6 +1,7 @@
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using DLAMultiplayer.Features.CompanionSync;
 using DLAMultiplayer.Features.EnemySync;
 using DLAMultiplayer.Features.GroupUpgrades;
 using DLAMultiplayer.Features.Lobby;
@@ -20,7 +21,7 @@ namespace DLAMultiplayer.PluginBootstrap
     {
         public const string PluginGuid = "com.dla.multiplayer";
         public const string PluginName = "Don't Lose Aggro Multiplayer";
-        public const string PluginVersion = "0.1.0";
+        public const string PluginVersion = "0.2.0";
 
         public static DLAMultiplayerPlugin Instance { get; private set; }
         internal static ManualLogSource Log { get; private set; }
@@ -72,6 +73,7 @@ namespace DLAMultiplayer.PluginBootstrap
             s_rootObject.AddComponent<RemoteTankManager>();
             s_rootObject.AddComponent<LocalTankStateBroadcaster>();
             s_rootObject.AddComponent<EnemyNetworkCoordinator>();
+            s_rootObject.AddComponent<CompanionSyncCoordinator>();
             s_rootObject.AddComponent<MultiTankThreatCoordinator>();
             s_rootObject.AddComponent<GroupUpgradeBarrierCoordinator>();
             s_rootObject.AddComponent<RunLifecycleCoordinator>();

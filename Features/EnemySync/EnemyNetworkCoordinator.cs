@@ -14,17 +14,17 @@ namespace DLAMultiplayer.Features.EnemySync
         public static EnemyNetworkCoordinator Instance { get; private set; }
 
         private const float SyncInterval = 0.05f;
-        private const float CompanionInterval = 0.10f;
         private const int MaxBatchItems = 24;
 
         private readonly Dictionary<uint, Enemy> _byNetId = new Dictionary<uint, Enemy>();
         private readonly Dictionary<int, uint> _instanceToNetId = new Dictionary<int, uint>();
+        private readonly Queue<EnemySpawnPacket> _pendingSpawns = new Queue<EnemySpawnPacket>();
         private readonly EnemyClientReplicator _clientReplicator = new EnemyClientReplicator();
 
-        private uint _nextDynamicId = 10000;
+        private uint _nextDynamicId;
         private bool _sceneScanned;
+        private bool _sentSceneLoadedAck;
         private float _syncAccum;
-        private float _compAccum;
 
         private static readonly FieldInfo NavAgentField = AccessTools.Field(typeof(FollowTargetNavMesh), "_navMeshAgent");
 
@@ -43,7 +43,8 @@ namespace DLAMultiplayer.Features.EnemySync
             net.OnEnemySpawnReceived += HandleRemoteSpawn;
             net.OnEnemyBatchReceived += HandleRemoteBatch;
             net.OnEnemyDeathReceived += HandleRemoteDeath;
-            net.OnCompanionBatchReceived += HandleRemoteCompanions;
+            net.OnSceneLoadedAckReceived += HandleSceneLoadedAck;
+            net.OnSceneTransitionReceived += HandleSceneTransitionStarted;
         }
 
         private void OnDestroy()
@@ -55,7 +56,8 @@ namespace DLAMultiplayer.Features.EnemySync
                 net.OnEnemySpawnReceived -= HandleRemoteSpawn;
                 net.OnEnemyBatchReceived -= HandleRemoteBatch;
                 net.OnEnemyDeathReceived -= HandleRemoteDeath;
-                net.OnCompanionBatchReceived -= HandleRemoteCompanions;
+                net.OnSceneLoadedAckReceived -= HandleSceneLoadedAck;
+                net.OnSceneTransitionReceived -= HandleSceneTransitionStarted;
             }
             if (Instance == this) Instance = null;
         }
@@ -65,9 +67,13 @@ namespace DLAMultiplayer.Features.EnemySync
             _byNetId.Clear();
             _instanceToNetId.Clear();
             _clientReplicator.ClearCache();
-            _nextDynamicId = 10000;
+            _nextDynamicId = 0;
             _sceneScanned = false;
+            _sentSceneLoadedAck = false;
+            if (scene.buildIndex == (int)SceneIndices.MainMenu) _pendingSpawns.Clear();
         }
+
+        private void HandleSceneTransitionStarted(SceneTransitionPacket pkt) => _pendingSpawns.Clear();
 
         public bool TryGetEnemy(uint netId, out Enemy enemy) => _byNetId.TryGetValue(netId, out enemy);
 
@@ -80,21 +86,14 @@ namespace DLAMultiplayer.Features.EnemySync
 
         public void RegisterHostSpawn(Enemy enemy, string prefabName)
         {
-            if (enemy == null || !_sceneScanned) return;
+            if (enemy == null || _instanceToNetId.ContainsKey(enemy.gameObject.GetInstanceID())) return;
             uint id = ++_nextDynamicId;
             BindEnemy(enemy, id, prefabName);
 
             var net = NetworkSessionManager.Instance;
             if (net != null && net.IsConnectedSession && net.IsHost)
             {
-                var pkt = new EnemySpawnPacket
-                {
-                    NetEnemyId = id,
-                    PrefabKey = NormalizeKey(prefabName),
-                    Position = enemy.transform.position,
-                    Rotation = enemy.transform.rotation,
-                    MaxHealth = enemy.HealthComponent?.MaxHealth ?? 100
-                };
+                var pkt = BuildSpawnPacket(id, enemy, prefabName);
                 net.Broadcast(PacketBinarySerializer.WriteEnemySpawn(pkt), reliable: true);
             }
         }
@@ -117,28 +116,48 @@ namespace DLAMultiplayer.Features.EnemySync
             var enemyMgr = GameManager.TryGetObject<EnemyManager>();
             if (enemyMgr == null) return;
 
-            if (!_sceneScanned)
+            if (NetworkSessionManager.Instance.IsHost)
             {
-                ScanInitialSceneEnemies(enemyMgr);
-                _sceneScanned = true;
+                if (!_sceneScanned)
+                {
+                    foreach (var e in enemyMgr.GetAllSpawnedEnemies())
+                    {
+                        if (e != null && !_instanceToNetId.ContainsKey(e.gameObject.GetInstanceID()))
+                        {
+                            RegisterHostSpawn(e, e.name);
+                        }
+                    }
+                    _sceneScanned = true;
+                }
+                HostTick(enemyMgr);
             }
-
-            if (NetworkSessionManager.Instance.IsHost) HostTick(enemyMgr);
-            else _clientReplicator.InterpolateEnemies(_byNetId.Values);
+            else
+            {
+                ClientTick();
+            }
         }
 
-        private void ScanInitialSceneEnemies(EnemyManager enemyMgr)
+        private void ClientTick()
         {
-            var list = new List<Enemy>(enemyMgr.GetAllSpawnedEnemies());
-            list.Sort((a, b) =>
+            var net = NetworkSessionManager.Instance;
+            if (!_sentSceneLoadedAck && net != null)
             {
-                int cx = Mathf.RoundToInt(a.transform.position.x * 10f).CompareTo(Mathf.RoundToInt(b.transform.position.x * 10f));
-                if (cx != 0) return cx;
-                int cz = Mathf.RoundToInt(a.transform.position.z * 10f).CompareTo(Mathf.RoundToInt(b.transform.position.z * 10f));
-                return cz != 0 ? cz : string.CompareOrdinal(a.name, b.name);
-            });
-            uint id = 1;
-            foreach (var e in list) BindEnemy(e, id++, e.name);
+                _sentSceneLoadedAck = true;
+                int buildIndex = SceneManager.GetActiveScene().buildIndex;
+                byte[] ack = PacketBinarySerializer.Build(PacketType.SceneLoadedAck, bw =>
+                {
+                    bw.Write(net.LocalPlayerId);
+                    bw.Write(buildIndex);
+                });
+                net.SendToHost(ack, reliable: true);
+            }
+
+            while (_pendingSpawns.Count > 0)
+            {
+                _clientReplicator.ApplyRemoteSpawn(_pendingSpawns.Dequeue(), _byNetId, BindEnemy);
+            }
+
+            _clientReplicator.InterpolateEnemies(_byNetId.Values);
         }
 
         private void HostTick(EnemyManager enemyMgr)
@@ -148,13 +167,6 @@ namespace DLAMultiplayer.Features.EnemySync
             {
                 _syncAccum = 0f;
                 BroadcastEnemyBatch(enemyMgr);
-            }
-
-            _compAccum += Time.unscaledDeltaTime;
-            if (_compAccum >= CompanionInterval)
-            {
-                _compAccum = 0f;
-                BroadcastCompanions();
             }
         }
 
@@ -190,31 +202,32 @@ namespace DLAMultiplayer.Features.EnemySync
             }
         }
 
-        private void BroadcastCompanions()
+        private void HandleSceneLoadedAck(byte playerId, int sceneBuildIndex)
         {
-            var party = GameManager.TryGetObject<Party>();
-            if (party == null || party.Companions.Count == 0) return;
+            var net = NetworkSessionManager.Instance;
+            if (net == null || !net.IsHost) return;
+            if (sceneBuildIndex != SceneManager.GetActiveScene().buildIndex) return;
 
-            var list = new List<CompanionStateItem>(party.Companions.Count);
-            foreach (var c in party.Companions)
+            foreach (var kv in _byNetId)
             {
-                if (c == null) continue;
-                list.Add(new CompanionStateItem
-                {
-                    Type = c.Type,
-                    Position = c.transform.position,
-                    Yaw = c.transform.eulerAngles.y,
-                    CurrentHp = c.Health.CurrentHealth,
-                    MaxHp = c.Health.MaxHealth,
-                    HasDied = c.HasDied
-                });
+                Enemy enemy = kv.Value;
+                if (enemy == null || enemy.IsDead) continue;
+                var nid = enemy.GetComponent<EnemyNetIdentity>();
+                string prefabKey = nid != null && !string.IsNullOrEmpty(nid.PrefabKey) ? nid.PrefabKey : NormalizeKey(enemy.name);
+                var pkt = BuildSpawnPacket(kv.Key, enemy, prefabKey);
+                net.SendToPeer(playerId, PacketBinarySerializer.WriteEnemySpawn(pkt), reliable: true);
             }
-            NetworkSessionManager.Instance.Broadcast(PacketBinarySerializerExtra.WriteCompanionBatch(list), reliable: false);
         }
 
         private void HandleRemoteSpawn(EnemySpawnPacket pkt)
         {
-            if (!NetworkSessionManager.Instance.IsHost) _clientReplicator.ApplyRemoteSpawn(pkt, _byNetId, BindEnemy);
+            if (NetworkSessionManager.Instance.IsHost) return;
+            if (SceneManager.GetActiveScene().buildIndex == (int)SceneIndices.MainMenu || GameManager.TryGetObject<EnemyManager>() == null)
+            {
+                _pendingSpawns.Enqueue(pkt);
+                return;
+            }
+            _clientReplicator.ApplyRemoteSpawn(pkt, _byNetId, BindEnemy);
         }
 
         private void HandleRemoteBatch(List<EnemyStateItem> items)
@@ -230,11 +243,6 @@ namespace DLAMultiplayer.Features.EnemySync
             }
         }
 
-        private void HandleRemoteCompanions(List<CompanionStateItem> items)
-        {
-            if (!NetworkSessionManager.Instance.IsHost) _clientReplicator.ApplyRemoteCompanions(items);
-        }
-
         private void BindEnemy(Enemy enemy, uint netId, string prefabName)
         {
             _byNetId[netId] = enemy;
@@ -243,11 +251,29 @@ namespace DLAMultiplayer.Features.EnemySync
             nid.NetEnemyId = netId;
             nid.PrefabKey = NormalizeKey(prefabName);
 
-            if (NetworkSessionManager.IsMultiplayerActive && !NetworkSessionManager.Instance.IsHost && enemy.FollowTarget is FollowTargetNavMesh navFollow)
+            if (NetworkSessionManager.IsMultiplayerActive && !NetworkSessionManager.Instance.IsHost)
             {
-                if (NavAgentField?.GetValue(navFollow) is NavMeshAgent agent && agent != null) agent.enabled = false;
+                if (enemy.FollowTarget is FollowTargetNavMesh navFollow &&
+                    NavAgentField?.GetValue(navFollow) is NavMeshAgent agent && agent != null)
+                {
+                    agent.enabled = false;
+                }
+                foreach (var ab in enemy.GetComponentsInChildren<EnemyAbility>(true))
+                {
+                    if (ab != null) ab.enabled = false;
+                }
             }
         }
+
+        private static EnemySpawnPacket BuildSpawnPacket(uint id, Enemy enemy, string prefabName) =>
+            new EnemySpawnPacket
+            {
+                NetEnemyId = id,
+                PrefabKey = NormalizeKey(prefabName),
+                Position = enemy.transform.position,
+                Rotation = enemy.transform.rotation,
+                MaxHealth = enemy.HealthComponent?.MaxHealth ?? 100
+            };
 
         internal static string NormalizeKey(string name) => string.IsNullOrEmpty(name) ? string.Empty : name.Replace("(Clone)", "").Trim();
     }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using DLAMultiplayer.PluginBootstrap;
 using Steamworks;
+using UnityEngine.SceneManagement;
 
 namespace DLAMultiplayer.Features.Networking
 {
@@ -30,6 +31,8 @@ namespace DLAMultiplayer.Features.Networking
 
         public bool IsRunning { get; private set; }
         public bool IsHost { get; private set; }
+        public bool NextLobbyIsPublic { get; set; } = true;
+        public ulong CurrentLobbyIdRaw => _lobbyId != CSteamID.Nil ? (ulong)_lobbyId : 0UL;
         public string StatusSummary { get; private set; } = "Steam Idle";
         public string InviteCode => _lobbyId != CSteamID.Nil ? ((ulong)_lobbyId).ToString() : string.Empty;
         public bool SupportsSteamInviteOverlay => _lobbyId != CSteamID.Nil && SteamManager.Initialized;
@@ -43,7 +46,8 @@ namespace DLAMultiplayer.Features.Networking
             IsRunning = true;
             IsHost = true;
             StatusSummary = "Creating Steam Lobby...";
-            SteamAPICall_t call = SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, Math.Clamp(maxMembers, 2, 4));
+            ELobbyType vis = NextLobbyIsPublic ? ELobbyType.k_ELobbyTypePublic : ELobbyType.k_ELobbyTypeFriendsOnly;
+            SteamAPICall_t call = SteamMatchmaking.CreateLobby(vis, Math.Clamp(maxMembers, 2, 4));
             _crLobbyCreated.Set(call);
             DLAMultiplayerPlugin.Log?.LogInfo("Requested SteamMatchmaking.CreateLobby...");
             return true;
@@ -73,6 +77,18 @@ namespace DLAMultiplayer.Features.Networking
             if (SupportsSteamInviteOverlay) SteamFriends.ActivateGameOverlayInviteDialog(_lobbyId);
         }
 
+        public bool InviteFriend(ulong friendSteamId64)
+        {
+            if (_lobbyId == CSteamID.Nil || !SteamManager.Initialized || friendSteamId64 == 0) return false;
+            return SteamMatchmaking.InviteUserToLobby(_lobbyId, new CSteamID(friendSteamId64));
+        }
+
+        public void UpdateHostLobbyName(string name)
+        {
+            if (IsRunning && IsHost && _lobbyId != CSteamID.Nil && SteamManager.Initialized && !string.IsNullOrWhiteSpace(name))
+                SteamMatchmaking.SetLobbyData(_lobbyId, "dla_host_name", name);
+        }
+
         public void Shutdown() => ResetSession(keepStatus: false);
 
         private void ResetSession(bool keepStatus)
@@ -85,6 +101,7 @@ namespace DLAMultiplayer.Features.Networking
                     id.SetSteamID64(member);
                     SteamNetworkingMessages.CloseSessionWithUser(ref id);
                 }
+                SteamFriends.ClearRichPresence();
                 SteamMatchmaking.LeaveLobby(_lobbyId);
             }
             _lobbyId = CSteamID.Nil;
@@ -177,7 +194,14 @@ namespace DLAMultiplayer.Features.Networking
             }
             _lobbyId = new CSteamID(data.m_ulSteamIDLobby);
             _hostSteamId = SteamUser.GetSteamID();
+            string hostName = NetworkSessionManager.Instance?.LocalDisplayName;
+            if (string.IsNullOrWhiteSpace(hostName)) hostName = SteamFriends.GetPersonaName();
             SteamMatchmaking.SetLobbyData(_lobbyId, "dla_mp_ver", "1");
+            SteamMatchmaking.SetLobbyData(_lobbyId, "dla_host_name", hostName);
+            SteamMatchmaking.SetLobbyData(_lobbyId, "dla_lobby_vis", NextLobbyIsPublic ? "Public" : "Friends");
+            SteamMatchmaking.SetLobbyData(_lobbyId, "dla_scene", SceneManager.GetActiveScene().name);
+            SteamFriends.SetRichPresence("connect", $"+connect_lobby {(ulong)_lobbyId}");
+            SteamFriends.SetRichPresence("status", "Hosting Co-op Lobby");
             StatusSummary = $"Steam Lobby Ready ({(ulong)_lobbyId})";
             DLAMultiplayerPlugin.Log?.LogInfo(StatusSummary);
         }
@@ -205,6 +229,8 @@ namespace DLAMultiplayer.Features.Networking
                 ulong hostId = (ulong)_hostSteamId;
                 _knownMembers.Add(hostId);
                 string name = SteamFriends.GetFriendPersonaName(_hostSteamId);
+                SteamFriends.SetRichPresence("connect", $"+connect_lobby {(ulong)_lobbyId}");
+                SteamFriends.SetRichPresence("status", "In Co-op Party");
                 StatusSummary = $"Joined Steam Lobby ({(ulong)_lobbyId})";
                 _pendingEvents.Enqueue(new TransportPeerEvent(TransportPeerEventKind.Connected, hostId.ToString(), name));
             }

@@ -11,7 +11,40 @@ namespace DLAMultiplayer.Features.SceneSync
         public static SceneSyncCoordinator Instance { get; private set; }
         internal bool ApplyingRemoteSceneLoad { get; private set; }
 
+        private string _blockNoticeText;
+        private float _blockNoticeUntil;
+        private GUIStyle _noticeBoxStyle;
+        private Texture2D _noticeBgTex;
+
         private void Awake() => Instance = this;
+
+        public void ShowClientBlockNotice(string message)
+        {
+            _blockNoticeText = message;
+            _blockNoticeUntil = Time.unscaledTime + 3f;
+        }
+
+        private void OnGUI()
+        {
+            if (string.IsNullOrEmpty(_blockNoticeText) || Time.unscaledTime > _blockNoticeUntil) return;
+            if (_noticeBoxStyle == null || _noticeBgTex == null)
+            {
+                _noticeBgTex = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
+                _noticeBgTex.SetPixel(0, 0, new Color(0.10f, 0.08f, 0.08f, 0.92f));
+                _noticeBgTex.Apply();
+                _noticeBoxStyle = new GUIStyle(GUI.skin.box)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontSize = 14,
+                    fontStyle = FontStyle.Bold
+                };
+                _noticeBoxStyle.normal.background = _noticeBgTex;
+                _noticeBoxStyle.normal.textColor = new Color(1.0f, 0.80f, 0.35f);
+            }
+            float w = 360f;
+            float h = 34f;
+            GUI.Box(new Rect((Screen.width - w) * 0.5f, 20f, w, h), _blockNoticeText, _noticeBoxStyle);
+        }
 
         private void Start()
         {
@@ -58,12 +91,6 @@ namespace DLAMultiplayer.Features.SceneSync
                 gsp.UnlockDifficulty(pkt.Difficulty);
                 gsp.ChangeGameMode(pkt.GameMode);
                 gsp.ChangeChosenDifficulty(pkt.Difficulty);
-
-                if (pkt.PartyCompanions != null && pkt.PartyCompanions.Count > 0)
-                {
-                    foreach (var comp in pkt.PartyCompanions) gsp.UnlockCompanion(comp);
-                    gsp.SetParty(pkt.PartyCompanions.ToArray());
-                }
             }
 
             UnityEngine.Random.InitState(pkt.RandomSeed);

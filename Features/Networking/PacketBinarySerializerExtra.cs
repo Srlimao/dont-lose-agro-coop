@@ -32,9 +32,11 @@ namespace DLAMultiplayer.Features.Networking
                 bw.Write((byte)items.Count);
                 foreach (var c in items)
                 {
+                    bw.Write(c.OwnerPlayerId);
                     bw.Write((byte)c.Type);
                     PacketBinarySerializer.WriteVector3(bw, c.Position);
                     bw.Write(c.Yaw);
+                    bw.Write(c.MoveSpeed);
                     bw.Write(c.CurrentHp);
                     bw.Write(c.MaxHp);
                     bw.Write(c.HasDied);
@@ -49,9 +51,11 @@ namespace DLAMultiplayer.Features.Networking
             {
                 list.Add(new CompanionStateItem
                 {
+                    OwnerPlayerId = br.ReadByte(),
                     Type = (CompanionType)br.ReadByte(),
                     Position = PacketBinarySerializer.ReadVector3(br),
                     Yaw = br.ReadSingle(),
+                    MoveSpeed = br.ReadSingle(),
                     CurrentHp = br.ReadInt32(),
                     MaxHp = br.ReadInt32(),
                     HasDied = br.ReadBoolean()
