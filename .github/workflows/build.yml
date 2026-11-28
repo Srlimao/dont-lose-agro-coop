@@ -69,8 +69,34 @@ jobs:
           body: |
             Automated Release build from `main` commit `${{ github.sha }}`.
 
-            - **`DLAMultiplayer-BepInEx5.zip`**: Extract into your Don't Lose Aggro game folder (alongside `DLA.exe`).
-            - **`DLAMultiplayer.dll`**: Standalone plugin DLL for `<Don't Lose Aggro>/BepInEx/plugins/DLAMultiplayer/DLAMultiplayer.dll`.
+            ### Assets
+            - **`DLAMultiplayer-BepInEx5.zip`**: Extract directly into your Don't Lose Aggro game folder (alongside `DLA.exe`).
+            - **`DLAMultiplayer.dll`**: Standalone plugin DLL for `<Don't Lose Aggro>\BepInEx\plugins\DLAMultiplayer\DLAMultiplayer.dll`.
+
+            ---
+
+            ### How to Install
+
+            1. **Open the Game Folder**
+               - In Steam: right-click **Don't Lose Aggro** → **Manage** → **Browse local files** *(where `DLA.exe` is located)*.
+            2. **Install BepInEx 5.4.23.2 (x64 Mono)**
+               - Download **`BepInEx_win_x64_5.4.23.2.zip`** from [BepInEx 5.4.23.2](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.2).
+               - Extract it directly into your **Don't Lose Aggro** folder so `winhttp.dll`, `doorstop_config.ini`, and `BepInEx/` sit right next to `DLA.exe`.
+            3. **Enable `HideManagerGameObject = true` (Required for Unity 2022.3)**
+               - Launch the game once and close it to generate `BepInEx\config\BepInEx.cfg` *(or create the file manually)*.
+               - Open `BepInEx\config\BepInEx.cfg` in Notepad, find `[Chainloader]`, and set:
+                 ```ini
+                 [Chainloader]
+                 HideManagerGameObject = true
+                 ```
+               - *(Without this, Unity 2022.3 destroys the BepInEx manager on Main Menu load and the mod UI will not appear.)*
+            4. **Install the Mod**
+               - **Easiest**: Download **`DLAMultiplayer-BepInEx5.zip`** below and extract it directly into your **Don't Lose Aggro** folder.
+               - **Manual**: Or download **`DLAMultiplayer.dll`** and place it at `<Don't Lose Aggro>\BepInEx\plugins\DLAMultiplayer\DLAMultiplayer.dll`.
+            5. **Launch & Play**
+               - Launch **Don't Lose Aggro through Steam** (required for Steam P2P invites).
+               - The **Co-op panel** opens automatically on the Main Menu (toggle anytime with **`F8`**, **`F9`**, or **`Insert`**).
+               - Enter your **Name**, then **Host Steam Friends Lobby** → **Invite Steam Friends** (or share the Lobby Code), or **Join Steam** / **Host UDP** / **Join UDP**.
           prerelease: true
           make_latest: false
           files: |
@@ -83,6 +109,35 @@ jobs:
         with:
           generate_release_notes: true
           make_latest: true
+          body: |
+            ### Assets
+            - **`DLAMultiplayer-BepInEx5.zip`**: Extract directly into your Don't Lose Aggro game folder (alongside `DLA.exe`).
+            - **`DLAMultiplayer.dll`**: Standalone plugin DLL for `<Don't Lose Aggro>\BepInEx\plugins\DLAMultiplayer\DLAMultiplayer.dll`.
+
+            ---
+
+            ### How to Install
+
+            1. **Open the Game Folder**
+               - In Steam: right-click **Don't Lose Aggro** → **Manage** → **Browse local files** *(where `DLA.exe` is located)*.
+            2. **Install BepInEx 5.4.23.2 (x64 Mono)**
+               - Download **`BepInEx_win_x64_5.4.23.2.zip`** from [BepInEx 5.4.23.2](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.2).
+               - Extract it directly into your **Don't Lose Aggro** folder so `winhttp.dll`, `doorstop_config.ini`, and `BepInEx/` sit right next to `DLA.exe`.
+            3. **Enable `HideManagerGameObject = true` (Required for Unity 2022.3)**
+               - Launch the game once and close it to generate `BepInEx\config\BepInEx.cfg` *(or create the file manually)*.
+               - Open `BepInEx\config\BepInEx.cfg` in Notepad, find `[Chainloader]`, and set:
+                 ```ini
+                 [Chainloader]
+                 HideManagerGameObject = true
+                 ```
+               - *(Without this, Unity 2022.3 destroys the BepInEx manager on Main Menu load and the mod UI will not appear.)*
+            4. **Install the Mod**
+               - **Easiest**: Download **`DLAMultiplayer-BepInEx5.zip`** below and extract it directly into your **Don't Lose Aggro** folder.
+               - **Manual**: Or download **`DLAMultiplayer.dll`** and place it at `<Don't Lose Aggro>\BepInEx\plugins\DLAMultiplayer\DLAMultiplayer.dll`.
+            5. **Launch & Play**
+               - Launch **Don't Lose Aggro through Steam** (required for Steam P2P invites).
+               - The **Co-op panel** opens automatically on the Main Menu (toggle anytime with **`F8`**, **`F9`**, or **`Insert`**).
+               - Enter your **Name**, then **Host Steam Friends Lobby** → **Invite Steam Friends** (or share the Lobby Code), or **Join Steam** / **Host UDP** / **Join UDP**.
           files: |
             dist/DLAMultiplayer.dll
             dist/DLAMultiplayer-BepInEx5.zip

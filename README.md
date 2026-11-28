@@ -23,7 +23,7 @@ A **BepInEx 5 (x64 Mono)** multiplayer co-op mod for **Don't Lose Aggro** (`Unit
 ## Installation (Players)
 
 1. **Install BepInEx 5.4.23.2 (x64 Mono)**
-   - Download `BepInEx_win_x64_5.4.23.2.zip` from the official BepInEx releases.
+   - Download **`BepInEx_win_x64_5.4.23.2.zip`** from [BepInEx 5.4.23.2](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.2).
    - Extract it directly into your **Don't Lose Aggro** folder (alongside `DLA.exe`), so `winhttp.dll`, `doorstop_config.ini`, and `BepInEx/` sit at the game root.
 2. **Enable `HideManagerGameObject` (Required for Unity 2022.3)**
    - Launch the game once (and close it) to generate `BepInEx\config\BepInEx.cfg`, **or** create/edit `BepInEx\config\BepInEx.cfg` and set under `[Chainloader]`:
