@@ -17,7 +17,6 @@ namespace DLAMultiplayer.Features.ThreatSync
         private readonly Dictionary<ThreatTable, Enemy> _tableToEnemy = new Dictionary<ThreatTable, Enemy>();
 
         private static readonly FieldInfo ThreatSettingsField = AccessTools.Field(typeof(ThreatManager), "_settings");
-        private static readonly FieldInfo PlayerMultField = AccessTools.Field(typeof(ThreatManager), "_playerMultiplier");
         private static readonly FieldInfo WindowSecField = AccessTools.Field(typeof(ThreatManager), "_windowSeconds");
         private static readonly FieldInfo FollowTargetField = AccessTools.Field(typeof(FollowTarget), "_currentTargetTransform");
         private static readonly FieldInfo NavTargetField = AccessTools.Field(typeof(FollowTargetNavMesh), "_currentTargetTransform");
@@ -184,101 +183,57 @@ namespace DLAMultiplayer.Features.ThreatSync
             }
         }
 
-        private void HandleClientCombatAction(TankCombatActionPacket pkt)
-        {
-            if (!NetworkSessionManager.Instance.IsHost) return;
-            var tm = GameManager.TryGetObject<ThreatManager>();
-            float playerMult = tm != null && PlayerMultField != null ? (float)PlayerMultField.GetValue(tm) : 1f;
-            var settings = tm != null ? ThreatSettingsField?.GetValue(tm) as ThreatSettings : null;
-
-            if (pkt.Kind == CombatActionKind.HealThreat || pkt.Kind == CombatActionKind.ProtectThreat)
-            {
-                ApplyGlobalTankThreat(pkt, playerMult, settings);
-                return;
-            }
-
-            if (EnemyNetworkCoordinator.Instance == null || !EnemyNetworkCoordinator.Instance.TryGetEnemy(pkt.NetEnemyId, out var enemy) || enemy == null || enemy.IsDead) return;
-            var state = GetOrCreateState(enemy);
-
-            switch (pkt.Kind)
-            {
-                case CombatActionKind.Damage:
-                    enemy.FollowTarget?.StartChase();
-                    if (pkt.Damage > 0) enemy.HealthComponent?.InflictDamageNoConditions(pkt.Damage);
-                    float dmgThreat = (pkt.Damage * (settings?.DamageThreatCoefficient ?? 1f) + pkt.ThreatAmount) * playerMult;
-                    state.AddThreat(pkt.PlayerId, Time.time, dmgThreat);
-                    break;
-                case CombatActionKind.Taunt:
-                    enemy.FollowTarget?.StartChase();
-                    state.ActiveTankPlayerId = pkt.PlayerId;
-                    state.TauntLockUntil = Time.time + 3f;
-                    state.SetThreat(pkt.PlayerId, Time.time, Mathf.Max(state.GetHighestAcrossAllTanks(GetCutoff()), 100f));
-                    enemy.EnemyTargetSwitcher?.SwitchTarget(EnemyTargets.Player, ignoreActiveTaunt: true);
-                    RefreshEnemyFollowTransform(enemy);
-                    break;
-                case CombatActionKind.Pull:
-                    enemy.FollowTarget?.StartPull(new PullAttributes
-                    {
-                        PullDestination = pkt.VectorParam,
-                        PullForce = pkt.FloatParam > 0f ? pkt.FloatParam : 20f,
-                        StopsAttacksDuration = 0.75f
-                    });
-                    enemy.Caster?.InterruptCast();
-                    break;
-                case CombatActionKind.Knockdown:
-                    enemy.KnockdownComponent?.Apply(null, pkt.VectorParam, pkt.FloatParam > 0f ? pkt.FloatParam : null);
-                    enemy.Caster?.InterruptCast();
-                    break;
-                case CombatActionKind.Interrupt:
-                    enemy.Caster?.InterruptCast();
-                    break;
-            }
-        }
-
-        private void ApplyGlobalTankThreat(TankCombatActionPacket pkt, float playerMult, ThreatSettings settings)
-        {
-            var em = GameManager.TryGetObject<EnemyManager>();
-            if (em == null || em.ChasingEnemies.Count == 0) return;
-
-            float perEnemy = pkt.Kind == CombatActionKind.HealThreat
-                ? (pkt.Damage * (settings?.HealingThreatCoefficient ?? 0.5f) / em.ChasingEnemies.Count) * playerMult
-                : pkt.ThreatAmount * playerMult;
-
-            foreach (var e in em.ChasingEnemies)
-            {
-                if (e == null || e.IsDead) continue;
-                if (pkt.Kind == CombatActionKind.ProtectThreat && e.EnemyTargetSwitcher.CurrentTarget != EnemyTargets.Companion) continue;
-                GetOrCreateState(e).AddThreat(pkt.PlayerId, Time.time, perEnemy);
-            }
-        }
-
-        private void HandleClientIncomingAttack(EnemyAttackTankPacket pkt)
+        public void ReassignEnemiesFromDownedTank(byte downedPlayerId)
         {
             var net = NetworkSessionManager.Instance;
-            if (net == null || net.IsHost || pkt.TargetTankId != net.LocalPlayerId) return;
+            if (net == null || !net.IsHost) return;
 
-            var dmgMgr = GameManager.TryGetObject<PlayerDamageReductionManager>();
-            var hpMgr = GameManager.TryGetObject<PlayerHealthManager>();
-            Enemy enemy = null;
-            EnemyNetworkCoordinator.Instance?.TryGetEnemy(pkt.NetEnemyId, out enemy);
+            var tm = GameManager.TryGetObject<ThreatManager>();
+            var rt = RemoteTankManager.Instance;
+            var party = GameManager.TryGetObject<Party>();
 
-            if (dmgMgr != null && enemy != null)
+            foreach (var kv in _tableToEnemy)
             {
-                var data = new EnemyDamageData
+                Enemy enemy = kv.Value;
+                if (enemy == null || enemy.IsDead || !enemy.FollowTarget.IsChasing) continue;
+                var state = GetOrCreateState(enemy);
+                if (state.ActiveTankPlayerId != downedPlayerId) continue;
+
+                state.TauntLockUntil = 0f;
+                if (tm != null) EvaluateMultiTankVictim(tm, enemy, kv.Key);
+
+                if (state.ActiveTankPlayerId == downedPlayerId)
                 {
-                    DamageAmount = pkt.DamageAmount,
-                    Blockable = pkt.Blockable,
-                    Dodgeable = pkt.Dodgeable,
-                    Reflectable = true
-                };
-                AccessTools.Method(typeof(PlayerDamageReductionManager), "UpdateDamageAmount")
-                    ?.Invoke(dmgMgr, new object[] { enemy, EnemyTargets.Player, data });
-            }
-            else if (hpMgr != null)
-            {
-                hpMgr.UpdateHealthAmount(new PlayerDamageTakenEventArgs { DamageTaken = pkt.DamageAmount });
+                    byte fallbackTank = FindFirstLivingTank(net, rt, downedPlayerId);
+                    if (fallbackTank != 255)
+                    {
+                        state.ActiveTankPlayerId = fallbackTank;
+                        enemy.EnemyTargetSwitcher?.SwitchTarget(EnemyTargets.Player, ignoreActiveTaunt: true);
+                        RefreshEnemyFollowTransform(enemy);
+                    }
+                    else
+                    {
+                        var comp = party?.GetClosestLivingCompanion(enemy.transform.position);
+                        if (comp != null) enemy.EnemyTargetSwitcher?.SwitchTargetToCompanion(comp);
+                    }
+                }
             }
         }
+
+        private static byte FindFirstLivingTank(NetworkSessionManager net, RemoteTankManager rt, byte excludedId)
+        {
+            foreach (var p in net.Roster)
+            {
+                if (p.PlayerId != excludedId && (rt == null || rt.IsTankAlive(p.PlayerId))) return p.PlayerId;
+            }
+            return 255;
+        }
+
+        private void HandleClientCombatAction(TankCombatActionPacket pkt) =>
+            MultiTankCombatActionHandler.HandleClientCombatAction(this, pkt, GetCutoff());
+
+        private void HandleClientIncomingAttack(EnemyAttackTankPacket pkt) =>
+            MultiTankCombatActionHandler.HandleClientIncomingAttack(pkt);
 
         private void HandlePeerDisconnected(byte playerId)
         {

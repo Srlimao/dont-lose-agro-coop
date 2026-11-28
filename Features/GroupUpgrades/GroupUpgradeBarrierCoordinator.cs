@@ -172,6 +172,8 @@ namespace DLAMultiplayer.Features.GroupUpgrades
             ReleaseBarrierLocal();
         }
 
+        public void ForceReleaseBarrier() => ReleaseBarrierLocal();
+
         private void ReleaseBarrierLocal()
         {
             _waitingForOthers = false;

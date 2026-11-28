@@ -15,6 +15,7 @@ A **BepInEx 5 (x64 Mono)** multiplayer co-op mod for **Don't Lose Aggro** (`Unit
 - **Host-Authoritative Multi-Tank `ThreatTable`**: Tracks per-tank sliding-window threat alongside AI `Companion` threat so Tanks can legitimately peel adds, taunt-swap bosses, and compete for aggro using the game's native `MeleeThreatFactor` / `RangedThreatFactor`.
 - **Host-Authoritative Combat & Enemy Sync**: Syncs scene enemies, wave/endless spawns, 20Hz enemy/companion movement & HP, Client-to-Host damage/Taunt/Pull/Knockdown/Interrupt actions, and `DamageInflictor` / `FrontalCleave` targeting back to each Tank.
 - **Synchronized Group Upgrade Barrier**: Host-authoritative shared level-ups pause combat (`Time.timeScale = 0f`) until every connected Tank chooses their upgrade cards, while solo Pause/Slow-Motion never freezes teammates.
+- **Downed/Revive, Party Wipe & Synced Account Progression**: Going to `0` HP downs a Tank rather than immediately wiping the run; living teammates within `3.2m` for `3s` revive fallen allies at `50%` HP. Full party wipes and Victories sync `GameOverScreen` stats, Medal multipliers, Unlockables, and `OverallLevel` Account XP + Talent Points directly to each player's own local save.
 - **Custom Player Names & Role Nameplates**: Persistent `Name:` input field saved to BepInEx config, plus floating **`Host #1`** / **`Client #2..#4`** tags rendered above each player's `{DisplayName} [{Shield}]` and HP/Absorb bar.
 
 ---
@@ -97,3 +98,4 @@ The codebase follows strict vertical slicing (`Features/<Domain>/`) with every `
 | `Features/EnemySync/` | Deterministic scene enemy IDs, spawn/batch/companion replication, Client combat forwarding | [README](Features/EnemySync/README.md) |
 | `Features/ThreatSync/` | Multi-tank sliding-window `ThreatTable`, aggro swapping, pack body-pulls, `FrontalCleave` routing | [README](Features/ThreatSync/README.md) |
 | `Features/GroupUpgrades/` | Shared Host XP level-ups and synchronized `GroupUpgradeBarrier` pause | [README](Features/GroupUpgrades/README.md) |
+| `Features/RunLifecycle/` | Downed/3s proximity revive, Host party wipe, and per-player Account XP / Medal / Unlock sync | [README](Features/RunLifecycle/README.md) |

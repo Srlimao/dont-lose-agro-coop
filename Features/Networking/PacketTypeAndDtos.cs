@@ -24,7 +24,13 @@ namespace DLAMultiplayer.Features.Networking
 
         GroupLevelUpStart = 40,
         PlayerUpgradeReady = 41,
-        GroupLevelUpRelease = 42
+        GroupLevelUpRelease = 42,
+
+        RunXpProgressSync = 50,
+        TankDownedNotice = 51,
+        TankReviveProgress = 52,
+        TankReviveComplete = 53,
+        RunEndedSummary = 54
     }
 
     public enum CombatActionKind : byte

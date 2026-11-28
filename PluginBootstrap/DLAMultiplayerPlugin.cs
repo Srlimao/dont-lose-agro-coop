@@ -6,6 +6,7 @@ using DLAMultiplayer.Features.GroupUpgrades;
 using DLAMultiplayer.Features.Lobby;
 using DLAMultiplayer.Features.Networking;
 using DLAMultiplayer.Features.RemoteTanks;
+using DLAMultiplayer.Features.RunLifecycle;
 using DLAMultiplayer.Features.SceneSync;
 using DLAMultiplayer.Features.ThreatSync;
 using HarmonyLib;
@@ -73,6 +74,7 @@ namespace DLAMultiplayer.PluginBootstrap
             s_rootObject.AddComponent<EnemyNetworkCoordinator>();
             s_rootObject.AddComponent<MultiTankThreatCoordinator>();
             s_rootObject.AddComponent<GroupUpgradeBarrierCoordinator>();
+            s_rootObject.AddComponent<RunLifecycleCoordinator>();
 
             Log?.LogInfo($"DLAMultiplayerRoot spawned via {trigger} in scene '{SceneManager.GetActiveScene().name}'.");
         }

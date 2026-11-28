@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using DLAMultiplayer.PluginBootstrap;
-using Steamworks;
 using UnityEngine;
 
 namespace DLAMultiplayer.Features.Networking
@@ -11,7 +10,7 @@ namespace DLAMultiplayer.Features.Networking
     {
         public static NetworkSessionManager Instance { get; private set; }
         public static bool IsMultiplayerActive => Instance != null && Instance.IsConnectedSession;
-        public static string FormatRoleTag(byte playerId) => playerId == 0 ? "Host #1" : $"Client #{playerId + 1}";
+        public static string FormatRoleTag(byte playerId) => NetworkNameFormatter.FormatRoleTag(playerId);
 
         private readonly Queue<TransportPeerEvent> _peerEvents = new Queue<TransportPeerEvent>();
         private readonly Queue<TransportPacket> _packets = new Queue<TransportPacket>();
@@ -48,13 +47,14 @@ namespace DLAMultiplayer.Features.Networking
         public event Action<uint, int> OnGroupLevelUpStartReceived;
         public event Action<uint, byte, string> OnPlayerUpgradeReadyReceived;
         public event Action<uint> OnGroupLevelUpReleaseReceived;
+        public event Action<PacketType, string, BinaryReader> OnCustomPacketReceived;
 
         private void Awake()
         {
             Instance = this;
             string saved = DLAMultiplayerPlugin.PlayerNameConfig?.Value?.Trim();
-            if (!string.IsNullOrWhiteSpace(saved)) LocalDisplayName = ClampName(saved);
-            else LocalDisplayName = ResolveDefaultName();
+            if (!string.IsNullOrWhiteSpace(saved)) LocalDisplayName = NetworkNameFormatter.ClampName(saved);
+            else LocalDisplayName = NetworkNameFormatter.ResolveDefaultName();
         }
 
         private void OnDestroy() { Disconnect(); if (Instance == this) Instance = null; }
@@ -67,8 +67,8 @@ namespace DLAMultiplayer.Features.Networking
 
         public void SetLocalDisplayName(string newName)
         {
-            string clean = ClampName(newName);
-            if (string.IsNullOrWhiteSpace(clean)) clean = ResolveDefaultName();
+            string clean = NetworkNameFormatter.ClampName(newName);
+            if (string.IsNullOrWhiteSpace(clean)) clean = NetworkNameFormatter.ResolveDefaultName();
             LocalDisplayName = clean;
             if (DLAMultiplayerPlugin.PlayerNameConfig != null)
             {
@@ -226,6 +226,7 @@ namespace DLAMultiplayer.Features.Networking
                     case PacketType.GroupLevelUpStart: OnGroupLevelUpStartReceived?.Invoke(br.ReadUInt32(), br.ReadInt32()); break;
                     case PacketType.PlayerUpgradeReady: OnPlayerUpgradeReadyReceived?.Invoke(br.ReadUInt32(), br.ReadByte(), br.ReadString()); break;
                     case PacketType.GroupLevelUpRelease: OnGroupLevelUpReleaseReceived?.Invoke(br.ReadUInt32()); break;
+                    default: OnCustomPacketReceived?.Invoke(type, pkt.PeerKey, br); break;
                 }
             }
         }
@@ -233,7 +234,7 @@ namespace DLAMultiplayer.Features.Networking
         private void HandleHello(string peerKey, BinaryReader br)
         {
             if (!IsHost) return;
-            string name = ClampName(br.ReadString());
+            string name = NetworkNameFormatter.ClampName(br.ReadString());
             var shield = (ShieldType)br.ReadByte();
             if (!_peerKeyToPlayerId.TryGetValue(peerKey, out byte assignedId))
             {
@@ -258,7 +259,7 @@ namespace DLAMultiplayer.Features.Networking
         private void HandleClientLobbyUpdate(string peerKey, BinaryReader br)
         {
             if (!IsHost) return;
-            string name = ClampName(br.ReadString());
+            string name = NetworkNameFormatter.ClampName(br.ReadString());
             var shield = (ShieldType)br.ReadByte();
             if (_peerKeyToPlayerId.TryGetValue(peerKey, out byte id))
             {
@@ -286,22 +287,6 @@ namespace DLAMultiplayer.Features.Networking
         {
             for (byte id = 1; id < 4; id++) if (!_roster.Exists(r => r.PlayerId == id)) return id;
             return 255;
-        }
-
-        private static string ClampName(string raw)
-        {
-            string trimmed = raw?.Trim() ?? string.Empty;
-            return trimmed.Length > 24 ? trimmed.Substring(0, 24) : trimmed;
-        }
-
-        private static string ResolveDefaultName()
-        {
-            if (SteamManager.Initialized)
-            {
-                string persona = SteamFriends.GetPersonaName();
-                if (!string.IsNullOrWhiteSpace(persona)) return ClampName(persona);
-            }
-            return $"Tank-{UnityEngine.Random.Range(10, 99)}";
         }
     }
 }

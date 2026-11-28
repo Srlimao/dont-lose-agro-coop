@@ -1,4 +1,5 @@
 using DLAMultiplayer.Features.Networking;
+using DLAMultiplayer.Features.RunLifecycle;
 using HarmonyLib;
 
 namespace DLAMultiplayer.Features.GroupUpgrades
@@ -15,7 +16,9 @@ namespace DLAMultiplayer.Features.GroupUpgrades
         [HarmonyPatch(typeof(PlayerLevelManager), nameof(PlayerLevelManager.LevelUp))]
         private static bool PlayerLevelManager_LevelUp_Prefix()
         {
-            if (!NetworkSessionManager.IsMultiplayerActive || NetworkSessionManager.Instance.IsHost) return true;
+            if (!NetworkSessionManager.IsMultiplayerActive) return true;
+            if (RunLifecycleCoordinator.IsRunEndedOrEnding) return false;
+            if (NetworkSessionManager.Instance.IsHost) return true;
             return GroupUpgradeBarrierCoordinator.Instance != null && GroupUpgradeBarrierCoordinator.Instance.ApplyingNetworkLevelUp;
         }
 
