@@ -6,14 +6,18 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <Optimize>true</Optimize>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <GameRoot Condition="'$(GameRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\DLA.exe')">$(MSBuildThisFileDirectory)..</GameRoot>
     <GameRoot Condition="'$(GameRoot)' == ''">D:\SteamLibrary\steamapps\common\Don't Lose Aggro</GameRoot>
+    <HasLocalGame>false</HasLocalGame>
+    <HasLocalGame Condition="Exists('$(GameRoot)\DLA.exe')">true</HasLocalGame>
     <BepInExCore>$(GameRoot)\BepInEx\core</BepInExCore>
     <ManagedDir>$(GameRoot)\DLA_Data\Managed</ManagedDir>
     <PluginOut>$(GameRoot)\BepInEx\plugins\DLAMultiplayer</PluginOut>
+    <RefStubDir>$(MSBuildThisFileDirectory)ref</RefStubDir>
   </PropertyGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(HasLocalGame)' == 'true'">
     <Reference Include="BepInEx">
       <HintPath>$(BepInExCore)\BepInEx.dll</HintPath>
       <Private>false</Private>
@@ -84,7 +88,33 @@
     </Reference>
   </ItemGroup>
 
-  <Target Name="CopyToBepInEx" AfterTargets="Build" Condition="Exists('$(GameRoot)\DLA.exe')">
+  <ItemGroup Condition="'$(HasLocalGame)' != 'true'">
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" PrivateAssets="all" />
+    <PackageReference Include="UnityEngine.Modules" Version="2022.3.62" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" PrivateAssets="all" />
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(RefStubDir)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="com.rlabrecque.steamworks.net">
+      <HintPath>$(RefStubDir)\com.rlabrecque.steamworks.net.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.InputSystem">
+      <HintPath>$(RefStubDir)\Unity.InputSystem.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(RefStubDir)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(RefStubDir)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="CopyToBepInEx" AfterTargets="Build" Condition="'$(HasLocalGame)' == 'true'">
     <MakeDir Directories="$(PluginOut)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(PluginOut)\$(AssemblyName).dll" />
   </Target>

@@ -1,0 +1,88 @@
+name: Build Mod DLL
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore NuGet dependencies
+        run: dotnet restore DLAMultiplayer.csproj
+
+      - name: Build DLAMultiplayer (Release)
+        run: dotnet build DLAMultiplayer.csproj -c Release --no-restore
+
+      - name: Package DLAMultiplayer artifacts
+        run: |
+          mkdir -p dist/pkg/BepInEx/plugins/DLAMultiplayer
+          cp bin/Release/netstandard2.1/DLAMultiplayer.dll dist/DLAMultiplayer.dll
+          cp bin/Release/netstandard2.1/DLAMultiplayer.dll dist/pkg/BepInEx/plugins/DLAMultiplayer/DLAMultiplayer.dll
+          (cd dist/pkg && zip -r ../DLAMultiplayer-BepInEx5.zip BepInEx)
+          ls -lh dist/DLAMultiplayer.dll dist/DLAMultiplayer-BepInEx5.zip
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DLAMultiplayer-${{ github.sha }}
+          path: |
+            dist/DLAMultiplayer.dll
+            dist/DLAMultiplayer-BepInEx5.zip
+          if-no-files-found: error
+
+      - name: Update rolling latest tag on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -fa latest -m "Latest automated main build (${GITHUB_SHA::7})"
+          git push origin refs/tags/latest --force
+
+      - name: Publish rolling latest GitHub pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Automated Build (main)
+          body: |
+            Automated Release build from `main` commit `${{ github.sha }}`.
+
+            - **`DLAMultiplayer-BepInEx5.zip`**: Extract into your Don't Lose Aggro game folder (alongside `DLA.exe`).
+            - **`DLAMultiplayer.dll`**: Standalone plugin DLL for `<Don't Lose Aggro>/BepInEx/plugins/DLAMultiplayer/DLAMultiplayer.dll`.
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/DLAMultiplayer.dll
+            dist/DLAMultiplayer-BepInEx5.zip
+
+      - name: Publish versioned GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            dist/DLAMultiplayer.dll
+            dist/DLAMultiplayer-BepInEx5.zip

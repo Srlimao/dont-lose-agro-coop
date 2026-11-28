@@ -8,6 +8,7 @@
 *.userosscache
 *.sln.docstates
 *.dll
+!ref/*.dll
 *.pdb
 *.exe
 *.log

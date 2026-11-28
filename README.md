@@ -1,5 +1,7 @@
 # Don't Lose Aggro — Multi-Tank Co-op Mod (`DLAMultiplayer`)
 
+[![Build Mod DLL](https://github.com/Srlimao/dont-lose-agro-coop/actions/workflows/build.yml/badge.svg)](https://github.com/Srlimao/dont-lose-agro-coop/actions/workflows/build.yml)
+
 A **BepInEx 5 (x64 Mono)** multiplayer co-op mod for **Don't Lose Aggro** (`Unity 2022.3.62f2`) that lets **2–4 human Tanks** play together alongside the shared AI Party Companions (`Healer`, `Ranger`, `Summoner`).
 
 ---
@@ -30,7 +32,7 @@ A **BepInEx 5 (x64 Mono)** multiplayer co-op mod for **Don't Lose Aggro** (`Unit
      ```
    - *(Without this setting, Unity destroys the plugin manager during `MainMenu` initialization.)*
 3. **Install the Mod DLL**
-   - Build `DLAMultiplayer.dll` (see [Building from Source](#building-from-source)) or download a release DLL, and place it at:
+   - Download `DLAMultiplayer-BepInEx5.zip` (extract directly into the game folder) or standalone `DLAMultiplayer.dll` from the auto-built [**Latest GitHub Release**](https://github.com/Srlimao/dont-lose-agro-coop/releases/tag/latest) (or from any [**GitHub Actions**](https://github.com/Srlimao/dont-lose-agro-coop/actions/workflows/build.yml) workflow run artifact), **or** build from source, and ensure the file is placed at:
      ```text
      <Don't Lose Aggro>\BepInEx\plugins\DLAMultiplayer\DLAMultiplayer.dll
      ```
@@ -71,12 +73,13 @@ dotnet build DLAMultiplayer.csproj -c Release
 ```
 When `..\DLA.exe` exists, MSBuild automatically references `..\DLA_Data\Managed\` and `..\BepInEx\core\` and copies the compiled `DLAMultiplayer.dll` directly into `..\BepInEx\plugins\DLAMultiplayer\`.
 
-### Option 2: Clone Anywhere
+### Option 2: Clone Anywhere (NuGet + Reference Stubs or Custom Game Path)
 ```bash
 git clone https://github.com/Srlimao/dont-lose-agro-coop.git
 cd dont-lose-agro-coop
-dotnet build DLAMultiplayer.csproj -c Release -p:GameRoot="D:\SteamLibrary\steamapps\common\Don't Lose Aggro"
+dotnet build DLAMultiplayer.csproj -c Release
 ```
+When `DLA.exe` is not present (including on GitHub Actions CI runners), MSBuild automatically restores `BepInEx.Core`, `UnityEngine.Modules`, and `Newtonsoft.Json` via [`NuGet.Config`](NuGet.Config) and compiles against metadata-only stubs in [`ref/`](ref/README.md). To build directly against a custom game folder instead, pass `-p:GameRoot="D:\SteamLibrary\steamapps\common\Don't Lose Aggro"`.
 
 ---
 
